@@ -1,273 +1,225 @@
-local Players = game:GetService("Players")
-local ReplicatedStorage = game:GetService("ReplicatedStorage")
-local MarketplaceService = game:GetService("MarketplaceService")
-
-local Config = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("Config"))
-
-local remotes = Instance.new("Folder")
-remotes.Name = "MeteorRemotes"
-remotes.Parent = ReplicatedStorage
-
-local function makeRemote(className, name)
-	local remote = Instance.new(className)
-	remote.Name = name
-	remote.Parent = remotes
-	return remote
+-- CATCH A METEOR: server-authoritative playable prototype
+local Players=game:GetService("Players")
+local RS=game:GetService("ReplicatedStorage")
+local MarketplaceService=game:GetService("MarketplaceService")
+local DataStoreService=game:GetService("DataStoreService")
+local PathfindingService=game:GetService("PathfindingService")
+local HttpService=game:GetService("HttpService")
+local RunService=game:GetService("RunService")
+local Config=require(RS:WaitForChild("Shared"):WaitForChild("Config"))
+local Store=DataStoreService:GetDataStore("CatchAMeteor_v1")
+local remotes=RS:FindFirstChild("MeteorRemotes") or Instance.new("Folder"); remotes.Name="MeteorRemotes"; remotes.Parent=RS
+local function remote(class,name) local v=remotes:FindFirstChild(name) or Instance.new(class); v.Name=name; v.Parent=remotes; return v end
+local Action=remote("RemoteFunction","Action"); local Notify=remote("RemoteEvent","Notify"); local State=remote("RemoteEvent","State")
+local world=workspace:FindFirstChild("MeteorWorld") or Instance.new("Folder"); world.Name="MeteorWorld"; world.Parent=workspace
+local bases=world:FindFirstChild("Bases") or Instance.new("Folder"); bases.Name="Bases"; bases.Parent=world
+local rocks=world:FindFirstChild("WorldMeteors") or Instance.new("Folder"); rocks.Name="WorldMeteors"; rocks.Parent=world
+local monsters=world:FindFirstChild("Monsters") or Instance.new("Folder"); monsters.Name="Monsters"; monsters.Parent=world
+local dataByPlayer,baseByPlayer,pendingSteals={}, {}, {}
+local BIOMES={
+ {Name="Green Valley",Color=Color3.fromRGB(82,170,82),Material=Enum.Material.Grass,Rarity="Common",Income=5,Sell=25,X=0,Monster="Valley Beast"},
+ {Name="Scorched Desert",Color=Color3.fromRGB(208,132,58),Material=Enum.Material.Sand,Rarity="Rare",Income=35,Sell=180,X=650,Monster="Ash Stalker"},
+ {Name="Frozen Peaks",Color=Color3.fromRGB(130,205,235),Material=Enum.Material.Ice,Rarity="Epic",Income=250,Sell=1400,X=1300,Monster="Frost Howler"},
+ {Name="Cosmic Wasteland",Color=Color3.fromRGB(116,75,170),Material=Enum.Material.Slate,Rarity="Legendary",Income=1800,Sell=12000,X=1950,Monster="Void Hunter"}
+}
+local function part(parent,name,size,cf,color,material)
+ local p=Instance.new("Part"); p.Name=name; p.Size=size; p.CFrame=cf; p.Anchored=true; p.Color=color or Color3.new(1,1,1); p.Material=material or Enum.Material.SmoothPlastic
+ p.TopSurface=Enum.SurfaceType.Smooth; p.BottomSurface=Enum.SurfaceType.Smooth; p.Parent=parent; return p
 end
-
-local actionRemote = makeRemote("RemoteFunction", "Action")
-local notifyRemote = makeRemote("RemoteEvent", "Notify")
-
-local playerData = {}
-local pendingSteals = {}
-
-local function notify(player, message)
-	if player and player.Parent == Players then
-		notifyRemote:FireClient(player, message)
-	end
+local function tag(obj,text)
+ local g=Instance.new("BillboardGui"); g.Size=UDim2.fromOffset(220,48); g.StudsOffset=Vector3.new(0,4,0); g.AlwaysOnTop=true; g.Parent=obj
+ local t=Instance.new("TextLabel"); t.Size=UDim2.fromScale(1,1); t.BackgroundTransparency=1; t.Text=text; t.TextScaled=true; t.Font=Enum.Font.GothamBold; t.TextColor3=Color3.new(1,1,1); t.TextStrokeTransparency=.2; t.Parent=g
 end
-
-local function getData(player)
-	return playerData[player]
+local function prompt(obj,action,subject,hold)
+ local p=Instance.new("ProximityPrompt"); p.ActionText=action; p.ObjectText=subject; p.HoldDuration=hold or .4; p.MaxActivationDistance=12; p.RequiresLineOfSight=false; p.Parent=obj; return p
 end
-
-local function createLeaderstats(player)
-	local folder = Instance.new("Folder")
-	folder.Name = "leaderstats"
-	folder.Parent = player
-
-	local cash = Instance.new("NumberValue")
-	cash.Name = "Cash"
-	cash.Value = Config.StartingCash
-	cash.Parent = folder
+local function tell(p,msg) if p and p.Parent==Players then Notify:FireClient(p,msg) end end
+local function findMeteor(d,id) for i,m in ipairs(d.Meteors) do if m.Id==id then return m,i end end end
+local function freeSlot(d)
+ for f=1,d.Floors do for s=1,Config.SlotsPerFloor do
+  local used=false; for _,m in ipairs(d.Meteors) do if m.Floor==f and m.Slot==s then used=true; break end end
+  if not used then return f,s end
+ end end
 end
-
-local function syncCash(player)
-	local data = getData(player)
-	local stats = player:FindFirstChild("leaderstats")
-	local cash = stats and stats:FindFirstChild("Cash")
-	if data and cash then
-		cash.Value = data.Cash
-	end
+local function income(m) return math.floor(m.BaseIncome*m.Multiplier) end
+local function sync(p)
+ local d=dataByPlayer[p]; if not d then return end
+ local stats=p:FindFirstChild("leaderstats"); local cash=stats and stats:FindFirstChild("Cash"); if cash then cash.Value=d.Cash end
+ State:FireClient(p,{Cash=d.Cash,SpeedLevel=d.SpeedLevel,Floors=d.Floors,Carrying=d.Carrying~=nil})
 end
-
-local function getMeteor(data, meteorId)
-	for _, meteor in ipairs(data.Meteors) do
-		if meteor.Id == meteorId then
-			return meteor
-		end
-	end
-	return nil
+local function refreshBase(owner)
+ local model=baseByPlayer[owner]; local d=dataByPlayer[owner]; if not model or not d then return end
+ for _,obj in ipairs(model:GetChildren()) do if obj:GetAttribute("Generated") then obj:Destroy() end end
+ for floor=1,d.Floors do
+  for slot=1,Config.SlotsPerFloor do
+   local x=(slot-1)%4*13-19; local z=math.floor((slot-1)/4)*15-7; local y=4+(floor-1)*17
+   local pad=part(model,"Slot_"..floor.."_"..slot,Vector3.new(9,1,9),CFrame.new(model:GetAttribute("OriginX")+x,y,z),Color3.fromRGB(45,55,72),Enum.Material.Metal); pad:SetAttribute("Generated",true)
+   local m; for _,candidate in ipairs(d.Meteors) do if candidate.Floor==floor and candidate.Slot==slot then m=candidate; break end end
+   if m then
+    local c=m.Color or {.25,.8,1}
+    local orb=part(model,m.Name,Vector3.new(4,4,4),pad.CFrame+Vector3.new(0,3,0),Color3.new(c[1],c[2],c[3]),Enum.Material.Neon)
+    orb.Shape=Enum.PartType.Ball; orb:SetAttribute("Generated",true); tag(orb,m.Name.."  "..string.format("%.1fx",m.Multiplier))
+    if owner==nil then continue end
+    local up=prompt(orb,"Upgrade","Meteor")
+    up.Triggered:Connect(function(p)
+     if p~=owner then return end
+     local cost=math.floor(Config.MeteorUpgradeBaseCost*Config.MeteorUpgradeCostMultiplier^m.Level)
+     if d.Cash<cost then tell(owner,"Not enough cash."); return end
+     d.Cash-=cost; m.Level+=1; m.Multiplier=1+m.Level*.1; sync(owner); refreshBase(owner); tell(owner,"Upgraded to "..string.format("%.1fx",m.Multiplier))
+    end)
+    local sell=prompt(orb,"Sell","Meteor")
+    sell.Triggered:Connect(function(p)
+     if p~=owner then return end
+     local _,idx=findMeteor(d,m.Id); if not idx then return end
+     local payout=math.floor(m.SellValue*m.Multiplier); table.remove(d.Meteors,idx); d.Cash+=payout
+     sync(owner); refreshBase(owner); tell(owner,"Sold for $"..payout)
+    end)
+    for _,visitor in ipairs(Players:GetPlayers()) do
+     if visitor~=owner then
+      local steal=prompt(orb,"Steal (39 Robux)",""..owner.DisplayName.."'s "..m.Name,1)
+      steal.Triggered:Connect(function(p)
+       if p~=visitor then return end
+       local vd=dataByPlayer[p]; local f=vd and freeSlot(vd)
+       if not f then tell(p,"Unlock a floor or free a slot first."); return end
+       if Config.StealMeteorProductId==0 then tell(p,"Stealing is disabled until the Developer Product ID is configured."); return end
+       pendingSteals[p.UserId]={TargetUserId=owner.UserId,MeteorId=m.Id}
+       MarketplaceService:PromptProductPurchase(p,Config.StealMeteorProductId)
+      end)
+     end
+    end
+   else tag(pad,"Empty slot") end
+  end
+ end
+ local nextFloor=d.Floors+1
+ if nextFloor<=Config.MaxFloors then
+  local unlock=part(model,"FloorUnlock",Vector3.new(12,2,12),CFrame.new(model:GetAttribute("OriginX"),4+d.Floors*17,0),Color3.fromRGB(255,195,55),Enum.Material.Neon)
+  unlock:SetAttribute("Generated",true); tag(unlock,"Unlock floor "..nextFloor)
+  prompt(unlock,"Unlock ($"..Config.FloorCosts[nextFloor]..")","Floor "..nextFloor).Triggered:Connect(function(p)
+   if p~=owner or d.Floors~=nextFloor-1 then return end
+   local cost=Config.FloorCosts[nextFloor]; if d.Cash<cost then tell(owner,"You need $"..cost); return end
+   d.Cash-=cost; d.Floors=nextFloor; sync(owner); refreshBase(owner); tell(owner,"Floor "..nextFloor.." unlocked!")
+  end)
+ end
 end
-
-local function findFreeSlot(data)
-	for floor = 1, data.UnlockedFloors do
-		for slot = 1, Config.SlotsPerFloor do
-			local occupied = false
-			for _, meteor in ipairs(data.Meteors) do
-				if meteor.Floor == floor and meteor.Slot == slot then
-					occupied = true
-					break
-				end
-			end
-			if not occupied then
-				return floor, slot
-			end
-		end
-	end
-	return nil, nil
+local function makeBase(p,index)
+ local x=index*100; local model=Instance.new("Model"); model.Name=p.Name.."_Base"; model:SetAttribute("OriginX",x); model.Parent=bases
+ part(model,"Foundation",Vector3.new(66,2,66),CFrame.new(x,0,0),Color3.fromRGB(35,42,58),Enum.Material.Concrete)
+ local sign=part(model,"OwnerSign",Vector3.new(16,7,1),CFrame.new(x,8,-31),Color3.fromRGB(30,35,50),Enum.Material.SmoothPlastic); tag(sign,p.DisplayName.."'s Base")
+ local spawn=part(model,"BaseSpawn",Vector3.new(8,1,8),CFrame.new(x,2,25),Color3.fromRGB(70,200,130),Enum.Material.Neon); spawn.Transparency=.35
+ baseByPlayer[p]=model; p:SetAttribute("BaseX",x); refreshBase(p)
 end
-
-local function getMeteorIncome(meteor)
-	return meteor.BaseIncome * meteor.Multiplier
+local function buildWorld()
+ if world:GetAttribute("Built") then return end; world:SetAttribute("Built",true)
+ part(world,"StartingRunway",Vector3.new(180,2,70),CFrame.new(0,-2,0),Color3.fromRGB(65,75,85),Enum.Material.Concrete)
+ local gate=part(world,"ReturnLine",Vector3.new(8,14,80),CFrame.new(100,5,0),Color3.fromRGB(255,220,70),Enum.Material.Neon); gate.Transparency=.4; tag(gate,"SAFE ZONE - RETURN METEORS")
+ for _,b in ipairs(BIOMES) do
+  local ground=part(world,b.Name.."_Ground",Vector3.new(560,2,150),CFrame.new(b.X+380,-2,0),b.Color,b.Material); tag(ground,b.Name)
+  for n=1,6 do local r=part(world,b.Name.."_Rock",Vector3.new(math.random(12,28),math.random(12,32),math.random(12,28)),CFrame.new(b.X+math.random(100,620),math.random(5,14),math.random(-55,55)),b.Color:Lerp(Color3.new(0,0,0),.25),Enum.Material.Rock); r.Shape=Enum.PartType.Ball end
+ end
 end
-
-local function removeMeteor(data, meteorId)
-	for index, meteor in ipairs(data.Meteors) do
-		if meteor.Id == meteorId then
-			table.remove(data.Meteors, index)
-			return meteor
-		end
-	end
-	return nil
+local function spawnMonster(b,position,target)
+ local model=Instance.new("Model"); model.Name=b.Monster; model.Parent=monsters
+ local root=part(model,"HumanoidRootPart",Vector3.new(4,6,4),CFrame.new(position+Vector3.new(0,3,0)),Color3.fromRGB(65,25,35),Enum.Material.Slate); root.Anchored=false
+ local head=part(model,"Head",Vector3.new(4,3,4),root.CFrame*CFrame.new(0,4,0),Color3.fromRGB(150,45,55),Enum.Material.Neon); head.Anchored=false
+ local weld=Instance.new("WeldConstraint"); weld.Part0=root; weld.Part1=head; weld.Parent=root
+ local hum=Instance.new("Humanoid"); hum.WalkSpeed=18; hum.Parent=model; model.PrimaryPart=root
+ task.spawn(function()
+  local last=0
+  while model.Parent and target.Parent==Players do
+   local d=dataByPlayer[target]; local char=target.Character; local hrp=char and char:FindFirstChild("HumanoidRootPart")
+   if not d or not d.Carrying or not hrp then break end
+   if (hrp.Position-root.Position).Magnitude<7 then
+    d.Carrying=nil; tell(target,"The monster caught you! Your carried meteor was lost."); State:FireClient(target,{Carrying=false}); break
+   end
+   if os.clock()-last>1 then
+    last=os.clock(); local path=PathfindingService:CreatePath()
+    local ok=pcall(function() path:ComputeAsync(root.Position,hrp.Position) end)
+    if ok and path.Status==Enum.PathStatus.Success then local pts=path:GetWaypoints(); if pts[2] then hum:MoveTo(pts[2].Position) end else hum:MoveTo(hrp.Position) end
+   end
+   task.wait(.25)
+  end
+  if model.Parent then model:Destroy() end
+ end)
 end
-
-local function handleAction(player, action, payload)
-	local data = getData(player)
-	if not data or type(action) ~= "string" then
-		return false, "Data not ready."
-	end
-	payload = type(payload) == "table" and payload or {}
-
-	if action == "GetState" then
-		return true, {
-			Cash = data.Cash,
-			SpeedLevel = data.SpeedLevel,
-			UnlockedFloors = data.UnlockedFloors,
-			Meteors = data.Meteors,
-			SlotsPerFloor = Config.SlotsPerFloor,
-			MaxFloors = Config.MaxFloors,
-		}
-	elseif action == "BuySpeed" then
-		local cost = math.floor(Config.SpeedUpgradeBaseCost * (Config.SpeedUpgradeCostMultiplier ^ data.SpeedLevel))
-		if data.Cash < cost then return false, "Not enough cash." end
-		data.Cash -= cost
-		data.SpeedLevel += 1
-		local character = player.Character
-		local humanoid = character and character:FindFirstChildOfClass("Humanoid")
-		if humanoid then
-			humanoid.WalkSpeed = Config.StartingWalkSpeed + data.SpeedLevel * Config.WalkSpeedPerUpgrade
-		end
-		syncCash(player)
-		return true, "Speed upgraded!"
-	elseif action == "UnlockFloor" then
-		local nextFloor = data.UnlockedFloors + 1
-		if nextFloor > Config.MaxFloors then return false, "All floors are unlocked." end
-		local cost = Config.FloorCosts[nextFloor]
-		if data.Cash < cost then return false, "Not enough cash for this floor." end
-		data.Cash -= cost
-		data.UnlockedFloors = nextFloor
-		syncCash(player)
-		return true, "Floor " .. nextFloor .. " unlocked!"
-	elseif action == "UpgradeMeteor" then
-		local meteor = getMeteor(data, payload.MeteorId)
-		if not meteor then return false, "Meteor not found." end
-		local cost = math.floor(Config.MeteorUpgradeBaseCost * (Config.MeteorUpgradeCostMultiplier ^ meteor.UpgradeLevel))
-		if data.Cash < cost then return false, "Not enough cash." end
-		data.Cash -= cost
-		meteor.UpgradeLevel += 1
-		meteor.Multiplier = Config.MeteorStartingMultiplier + meteor.UpgradeLevel * Config.MeteorMultiplierPerUpgrade
-		syncCash(player)
-		return true, string.format("Meteor upgraded to %.1fx!", meteor.Multiplier)
-	elseif action == "SellMeteor" then
-		local meteor = getMeteor(data, payload.MeteorId)
-		if not meteor then return false, "Meteor not found." end
-		local sold = removeMeteor(data, meteor.Id)
-		local payout = math.floor(sold.SellValue * sold.Multiplier)
-		data.Cash += payout
-		syncCash(player)
-		return true, "Meteor sold for $" .. payout .. "."
-	elseif action == "RequestSteal" then
-		if Config.StealMeteorProductId == 0 then
-			return false, "Stealing is not configured yet."
-		end
-		local targetUserId = tonumber(payload.TargetUserId)
-		local meteorId = tostring(payload.MeteorId or "")
-		local target = targetUserId and Players:GetPlayerByUserId(targetUserId)
-		local targetData = target and getData(target)
-		if not targetData or target == player then return false, "Invalid target." end
-		local meteor = getMeteor(targetData, meteorId)
-		if not meteor then return false, "That meteor is no longer available." end
-		pendingSteals[player.UserId] = {
-			TargetUserId = target.UserId,
-			MeteorId = meteor.Id,
-		}
-		MarketplaceService:PromptProductPurchase(player, Config.StealMeteorProductId)
-		return true, "Purchase prompt opened."
-	end
-
-	return false, "Unknown action."
+local function spawnMeteor(b,pos)
+ local orb=part(rocks,b.Rarity.."Meteor",Vector3.new(5,5,5),CFrame.new(pos),Color3.fromRGB(90,220,255),Enum.Material.Neon); orb.Shape=Enum.PartType.Ball; tag(orb,b.Rarity.." Meteor")
+ prompt(orb,"Mine",b.Rarity.." Meteor",1.5).Triggered:Connect(function(p)
+  local d=dataByPlayer[p]; local char=p.Character; local hrp=char and char:FindFirstChild("HumanoidRootPart")
+  if not d or d.Carrying or not hrp or (hrp.Position-orb.Position).Magnitude>14 then return end
+  d.Carrying={Name=b.Rarity.." Meteor",Rarity=b.Rarity,BaseIncome=b.Income,SellValue=b.Sell,Multiplier=1,Level=0,Color={.25,.8,1}}
+  orb:Destroy(); tell(p,"Meteor collected! Escape the monster and return to the yellow line."); State:FireClient(p,{Carrying=true}); spawnMonster(b,pos,p)
+ end)
 end
-
-actionRemote.OnServerInvoke = function(player, action, payload)
-	local ok, success, result = pcall(handleAction, player, action, payload)
-	if not ok then
-		warn("Meteor action failed:", success)
-		return false, "Something went wrong."
-	end
-	return success, result
+local function setupPlayer(p)
+ local saved; local ok,result=pcall(function() return Store:GetAsync("u_"..p.UserId) end); if ok and type(result)=="table" then saved=result end
+ dataByPlayer[p]={Cash=saved and tonumber(saved.Cash) or 0,SpeedLevel=saved and tonumber(saved.SpeedLevel) or 0,Floors=saved and math.clamp(tonumber(saved.Floors) or 1,1,4) or 1,Meteors=saved and type(saved.Meteors)=="table" and saved.Meteors or {},Carrying=nil}
+ local stats=Instance.new("Folder"); stats.Name="leaderstats"; stats.Parent=p
+ local cash=Instance.new("NumberValue"); cash.Name="Cash"; cash.Parent=stats
+ makeBase(p,#Players:GetPlayers())
+ p.CharacterAdded:Connect(function(char)
+  local hum=char:WaitForChild("Humanoid"); hum.WalkSpeed=Config.StartingWalkSpeed+dataByPlayer[p].SpeedLevel*Config.WalkSpeedPerUpgrade
+  local hrp=char:WaitForChild("HumanoidRootPart"); local b=baseByPlayer[p]; if b then hrp.CFrame=CFrame.new(b:GetAttribute("OriginX"),5,25) end
+  if dataByPlayer[p].Carrying then dataByPlayer[p].Carrying=nil; tell(p,"Your carried meteor was lost when you respawned.") end
+ end)
+ sync(p); refreshBase(p)
 end
-
-MarketplaceService.ProcessReceipt = function(receiptInfo)
-	local buyer = Players:GetPlayerByUserId(receiptInfo.PlayerId)
-	if not buyer then
-		return Enum.ProductPurchaseDecision.NotProcessedYet
-	end
-	if receiptInfo.ProductId ~= Config.StealMeteorProductId or Config.StealMeteorProductId == 0 then
-		return Enum.ProductPurchaseDecision.PurchaseGranted
-	end
-
-	local pending = pendingSteals[buyer.UserId]
-	if not pending then
-		-- Do not charge a player and silently discard a valid purchase.
-		return Enum.ProductPurchaseDecision.NotProcessedYet
-	end
-
-	local target = Players:GetPlayerByUserId(pending.TargetUserId)
-	local buyerData = getData(buyer)
-	local targetData = target and getData(target)
-	local meteor = targetData and getMeteor(targetData, pending.MeteorId)
-	local floor, slot = buyerData and findFreeSlot(buyerData)
-
-	if not buyerData or not targetData or not meteor or not floor then
-		pendingSteals[buyer.UserId] = nil
-		notify(buyer, "The steal could not be completed: the target meteor or a free slot is unavailable.")
-		return Enum.ProductPurchaseDecision.PurchaseGranted
-	end
-
-	local transferred = removeMeteor(targetData, pending.MeteorId)
-	transferred.Floor = floor
-	transferred.Slot = slot
-	table.insert(buyerData.Meteors, transferred)
-	pendingSteals[buyer.UserId] = nil
-	notify(buyer, "Meteor stolen successfully!")
-	notify(target, "One of your meteors was stolen.")
-	return Enum.ProductPurchaseDecision.PurchaseGranted
+local function save(p)
+ local d=dataByPlayer[p]; if not d then return end
+ local payload={Cash=d.Cash,SpeedLevel=d.SpeedLevel,Floors=d.Floors,Meteors=d.Meteors}
+ local ok,err=pcall(function() Store:SetAsync("u_"..p.UserId,payload) end); if not ok then warn("Save failed",p.UserId,err) end
 end
-
-Players.PlayerAdded:Connect(function(player)
-	playerData[player] = {
-		Cash = Config.StartingCash,
-		SpeedLevel = 0,
-		UnlockedFloors = 1,
-		Meteors = {},
-	}
-	createLeaderstats(player)
-	player.CharacterAdded:Connect(function(character)
-		local humanoid = character:WaitForChild("Humanoid")
-		humanoid.WalkSpeed = Config.StartingWalkSpeed + playerData[player].SpeedLevel * Config.WalkSpeedPerUpgrade
-	end)
+Action.OnServerInvoke=function(p,action,payload)
+ local d=dataByPlayer[p]; if not d then return false,"Data is loading." end
+ payload=type(payload)=="table" and payload or {}
+ if action=="GetState" then return true,{Cash=d.Cash,SpeedLevel=d.SpeedLevel,Floors=d.Floors,Carrying=d.Carrying~=nil} end
+ if action=="BuySpeed" then
+  local cost=math.floor(Config.SpeedUpgradeBaseCost*Config.SpeedUpgradeCostMultiplier^d.SpeedLevel)
+  if d.Cash<cost then return false,"Not enough cash." end
+  d.Cash-=cost; d.SpeedLevel+=1; local h=p.Character and p.Character:FindFirstChildOfClass("Humanoid")
+  if h then h.WalkSpeed=Config.StartingWalkSpeed+d.SpeedLevel*Config.WalkSpeedPerUpgrade end
+  sync(p); return true,"Speed upgraded!"
+ end
+ if action=="RequestSteal" then
+  if Config.StealMeteorProductId==0 then return false,"Configure the 39 Robux Developer Product ID first." end
+  local target=Players:GetPlayerByUserId(tonumber(payload.TargetUserId) or -1)
+  local meteor=target and dataByPlayer[target] and findMeteor(dataByPlayer[target],tostring(payload.MeteorId or ""))
+  if not target or target==p or not meteor then return false,"Meteor unavailable." end
+  if not freeSlot(d) then return false,"Your base has no free slot." end
+  pendingSteals[p.UserId]={TargetUserId=target.UserId,MeteorId=meteor.Id}
+  MarketplaceService:PromptProductPurchase(p,Config.StealMeteorProductId); return true,"Purchase prompt opened."
+ end
+ return false,"Unknown action."
+end
+MarketplaceService.ProcessReceipt=function(receipt)
+ local buyer=Players:GetPlayerByUserId(receipt.PlayerId); if not buyer then return Enum.ProductPurchaseDecision.NotProcessedYet end
+ if receipt.ProductId~=Config.StealMeteorProductId or Config.StealMeteorProductId==0 then return Enum.ProductPurchaseDecision.PurchaseGranted end
+ local pending=pendingSteals[buyer.UserId]; if not pending then return Enum.ProductPurchaseDecision.NotProcessedYet end
+ local target=Players:GetPlayerByUserId(pending.TargetUserId); local bd=dataByPlayer[buyer]; local td=target and dataByPlayer[target]
+ local m=td and findMeteor(td,pending.MeteorId); local f,s=bd and freeSlot(bd)
+ if not m or not f then return Enum.ProductPurchaseDecision.NotProcessedYet end
+ local _,idx=findMeteor(td,pending.MeteorId); local moved=table.remove(td.Meteors,idx); moved.Floor=f; moved.Slot=s; table.insert(bd.Meteors,moved)
+ pendingSteals[buyer.UserId]=nil; sync(buyer); sync(target); refreshBase(buyer); refreshBase(target)
+ tell(buyer,"Meteor stolen!"); tell(target,"One of your meteors was stolen."); return Enum.ProductPurchaseDecision.PurchaseGranted
+end
+buildWorld()
+for _,b in ipairs(BIOMES) do for n=1,5 do spawnMeteor(b,Vector3.new(b.X+math.random(150,570),3,math.random(-45,45))) end end
+Players.PlayerAdded:Connect(setupPlayer)
+Players.PlayerRemoving:Connect(function(p) save(p); dataByPlayer[p]=nil; baseByPlayer[p]=nil; pendingSteals[p.UserId]=nil end)
+for _,p in ipairs(Players:GetPlayers()) do task.spawn(setupPlayer,p) end
+RunService.Heartbeat:Connect(function()
+ for p,d in pairs(dataByPlayer) do
+  if d.Carrying and p.Character then
+   local hrp=p.Character:FindFirstChild("HumanoidRootPart")
+   if hrp and hrp.Position.X<110 then
+    local f,s=freeSlot(d)
+    if f then
+     local m=d.Carrying; d.Carrying=nil; m.Id=HttpService:GenerateGUID(false); m.Floor=f; m.Slot=s; table.insert(d.Meteors,m)
+     tell(p,"Delivered! "..m.Name.." earns $"..income(m).."/second."); sync(p); refreshBase(p)
+    else tell(p,"Base full! Unlock a floor or sell a meteor.") end
+   end
+  end
+ end
 end)
-
-Players.PlayerRemoving:Connect(function(player)
-	playerData[player] = nil
-	pendingSteals[player.UserId] = nil
-end)
-
-task.spawn(function()
-	while true do
-		task.wait(Config.IncomeTickSeconds)
-		for player, data in pairs(playerData) do
-			local income = 0
-			for _, meteor in ipairs(data.Meteors) do
-				income += getMeteorIncome(meteor)
-			end
-			if income > 0 then
-				data.Cash += income
-				syncCash(player)
-			end
-		end
-	end
-end)
-
--- Temporary server-only helper for testing the income/sell/upgrade loop.
--- Replace this with the real mining + delivery system in the next development pass.
-_G.AddTestMeteor = function(player, rarityName, baseIncome, sellValue)
-	local data = getData(player)
-	if not data then return false end
-	local floor, slot = findFreeSlot(data)
-	if not floor then return false end
-	local meteor = {
-		Id = game:GetService("HttpService"):GenerateGUID(false),
-		Name = rarityName or "Common Meteor",
-		Rarity = rarityName or "Common",
-		BaseIncome = tonumber(baseIncome) or 5,
-		SellValue = tonumber(sellValue) or 25,
-		UpgradeLevel = 0,
-		Multiplier = Config.MeteorStartingMultiplier,
-		Floor = floor,
-		Slot = slot,
-	}
-	table.insert(data.Meteors, meteor)
-	return true
-end
+task.spawn(function() while true do task.wait(Config.IncomeTickSeconds); for p,d in pairs(dataByPlayer) do local total=0; for _,m in ipairs(d.Meteors) do total+=income(m) end; d.Cash+=total; sync(p) end end end)
+task.spawn(function() while true do task.wait(60); for p in pairs(dataByPlayer) do save(p) end end end)
+game:BindToClose(function() for p in pairs(dataByPlayer) do save(p) end end)
