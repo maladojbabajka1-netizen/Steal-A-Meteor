@@ -1,0 +1,25 @@
+name: Build Roblox Place
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+      - name: Install Rojo
+        uses: rojo-rbx/setup-rojo@v1
+        with:
+          version: "7.4.4"
+      - name: Build place file
+        run: rojo build default.project.json -o CatchAMeteor.rbxlx
+      - name: Upload Roblox place
+        uses: actions/upload-artifact@v4
+        with:
+          name: Catch-A-Meteor-Place
+          path: CatchAMeteor.rbxlx
+          if-no-files-found: error
