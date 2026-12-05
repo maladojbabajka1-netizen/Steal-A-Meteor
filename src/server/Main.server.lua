@@ -151,21 +151,10 @@ local function spawnMeteor(b,pos)
  orb.Shape=Enum.PartType.Ball; orb:SetAttribute("BiomeIndex",table.find(BIOMES,b)); tag(orb,b.Rarity.." Meteor")
  prompt(orb,"Mine",b.Rarity.." Meteor",1.5).Triggered:Connect(function(p) collectMeteor(p,orb,b,pos) end)
 end
-local function setupPlayer(p)
- local saved; local ok,result=pcall(function() return Store:GetAsync("u_"..p.UserId) end); if ok and type(result)=="table" then saved=result end
- dataByPlayer[p]={Cash=saved and tonumber(saved.Cash) or 0,SpeedLevel=saved and tonumber(saved.SpeedLevel) or 0,Floors=saved and math.clamp(tonumber(saved.Floors) or 1,1,4) or 1,Meteors=saved and type(saved.Meteors)=="table" and saved.Meteors or {},Carrying=nil}
- local stats=Instance.new("Folder"); stats.Name="leaderstats"; stats.Parent=p
- local cash=Instance.new("NumberValue"); cash.Name="Cash"; cash.Parent=stats
- makeBase(p,#Players:GetPlayers())
- p.CharacterAdded:Connect(function(char)
-  local hum=char:WaitForChild("Humanoid"); hum.WalkSpeed=Config.StartingWalkSpeed+dataByPlayer[p].SpeedLevel*Config.WalkSpeedPerUpgrade
-  local hrp=char:WaitForChild("HumanoidRootPart"); local b=baseByPlayer[p]; if b then hrp.CFrame=CFrame.new(b:GetAttribute("OriginX"),5,b:GetAttribute("OriginZ")+25) end
-  if dataByPlayer[p].Carrying then dataByPlayer[p].Carrying=nil; tell(p,"Your carried meteor was lost when you respawned.") end
- end)
- sync(p); refreshBase(p)
-end
 local function givePickaxe(p)
- local backpack=p:WaitForChild("Backpack")\n for _,container in ipairs({backpack,p.Character}) do if container then local old=container:FindFirstChild("Meteor Pickaxe"); if old then old:Destroy() end end end\n local tool=Instance.new("Tool"); tool.Name="Meteor Pickaxe"; tool.RequiresHandle=true; tool.CanBeDropped=false
+ local backpack=p:WaitForChild("Backpack")
+ for _,container in ipairs({backpack,p.Character}) do if container then local old=container:FindFirstChild("Meteor Pickaxe"); if old then old:Destroy() end end end
+ local tool=Instance.new("Tool"); tool.Name="Meteor Pickaxe"; tool.RequiresHandle=true; tool.CanBeDropped=false
  local handle=Instance.new("Part"); handle.Name="Handle"; handle.Size=Vector3.new(1,4,1); handle.Color=Color3.fromRGB(95,105,125); handle.Material=Enum.Material.Metal; handle.Parent=tool
  tool.Activated:Connect(function()
   local char=p.Character; local hrp=char and char:FindFirstChild("HumanoidRootPart"); if not hrp then return end
@@ -179,6 +168,21 @@ local function givePickaxe(p)
   if nearest then local index=nearest:GetAttribute("BiomeIndex"); local biome=index and BIOMES[index]; if biome then collectMeteor(p,nearest,biome,nearest.Position) end end
  end)
  tool.Parent=backpack
+end
+local function setupPlayer(p)
+ local saved; local ok,result=pcall(function() return Store:GetAsync("u_"..p.UserId) end); if ok and type(result)=="table" then saved=result end
+ dataByPlayer[p]={Cash=saved and tonumber(saved.Cash) or 0,SpeedLevel=saved and tonumber(saved.SpeedLevel) or 0,Floors=saved and math.clamp(tonumber(saved.Floors) or 1,1,4) or 1,Meteors=saved and type(saved.Meteors)=="table" and saved.Meteors or {},Carrying=nil}
+ local stats=Instance.new("Folder"); stats.Name="leaderstats"; stats.Parent=p
+ local cash=Instance.new("NumberValue"); cash.Name="Cash"; cash.Parent=stats
+ makeBase(p,#Players:GetPlayers())
+ givePickaxe(p)
+ p.CharacterAdded:Connect(function(char)
+  givePickaxe(p)
+  local hum=char:WaitForChild("Humanoid"); hum.WalkSpeed=Config.StartingWalkSpeed+dataByPlayer[p].SpeedLevel*Config.WalkSpeedPerUpgrade
+  local hrp=char:WaitForChild("HumanoidRootPart"); local b=baseByPlayer[p]; if b then hrp.CFrame=CFrame.new(b:GetAttribute("OriginX"),5,b:GetAttribute("OriginZ")+25) end
+  if dataByPlayer[p].Carrying then dataByPlayer[p].Carrying=nil; tell(p,"Your carried meteor was lost when you respawned.") end
+ end)
+ sync(p); refreshBase(p)
 end
 local function save(p)
  local d=dataByPlayer[p]; if not d then return end
