@@ -143,6 +143,7 @@ local function spawnMonster(b,position,target)
   if model.Parent then model:Destroy() end
  end)
 end
+local spawnMeteor
 local function collectMeteor(p,orb,b,pos)
  local d=dataByPlayer[p]; local char=p.Character; local hrp=char and char:FindFirstChild("HumanoidRootPart")
  if not d or d.Carrying or not orb.Parent or orb:GetAttribute("Mined") or not hrp or (hrp.Position-orb.Position).Magnitude>14 then return end
@@ -151,7 +152,7 @@ local function collectMeteor(p,orb,b,pos)
  orb:Destroy(); tell(p,"Meteor collected! Escape the monster and return to the yellow line."); State:FireClient(p,{Carrying=true}); spawnMonster(b,pos,p)
  task.delay(35,function() if rocks.Parent then spawnMeteor(b,pos) end end)
 end
-local function spawnMeteor(b,pos)
+spawnMeteor=function(b,pos)
  local orb=part(rocks,b.Rarity.."Meteor",Vector3.new(5,5,5),CFrame.new(pos),Color3.fromRGB(90,220,255),Enum.Material.Neon)
  orb.Shape=Enum.PartType.Ball; orb:SetAttribute("BiomeIndex",table.find(BIOMES,b)); tag(orb,b.Rarity.." Meteor")
  prompt(orb,"Mine",b.Rarity.." Meteor",1.5).Triggered:Connect(function(p) collectMeteor(p,orb,b,pos) end)
