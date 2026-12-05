@@ -51,6 +51,8 @@ local function refreshBase(owner)
  local model=baseByPlayer[owner]; local d=dataByPlayer[owner]; if not model or not d then return end
  for _,obj in ipairs(model:GetChildren()) do if obj:GetAttribute("Generated") then obj:Destroy() end end
  for floor=1,d.Floors do
+  local deck=part(model,"FloorDeck_"..floor,Vector3.new(62,1,62),CFrame.new(model:GetAttribute("OriginX"),2+(floor-1)*17,model:GetAttribute("OriginZ")),Color3.fromRGB(55,65,82),Enum.Material.Metal)
+  deck:SetAttribute("Generated",true)
   for slot=1,Config.SlotsPerFloor do
    local x=(slot-1)%4*13-19; local z=math.floor((slot-1)/4)*15-7; local y=4+(floor-1)*17
    local pad=part(model,"Slot_"..floor.."_"..slot,Vector3.new(9,1,9),CFrame.new(model:GetAttribute("OriginX")+x,y,model:GetAttribute("OriginZ")+z),Color3.fromRGB(45,55,72),Enum.Material.Metal); pad:SetAttribute("Generated",true)
