@@ -53,7 +53,7 @@ local function refreshBase(owner)
  for floor=1,d.Floors do
   for slot=1,Config.SlotsPerFloor do
    local x=(slot-1)%4*13-19; local z=math.floor((slot-1)/4)*15-7; local y=4+(floor-1)*17
-   local pad=part(model,"Slot_"..floor.."_"..slot,Vector3.new(9,1,9),CFrame.new(model:GetAttribute("OriginX")+x,y,z),Color3.fromRGB(45,55,72),Enum.Material.Metal); pad:SetAttribute("Generated",true)
+   local pad=part(model,"Slot_"..floor.."_"..slot,Vector3.new(9,1,9),CFrame.new(model:GetAttribute("OriginX")+x,y,model:GetAttribute("OriginZ")+z),Color3.fromRGB(45,55,72),Enum.Material.Metal); pad:SetAttribute("Generated",true)
    local m; for _,candidate in ipairs(d.Meteors) do if candidate.Floor==floor and candidate.Slot==slot then m=candidate; break end end
    if m then
     local c=m.Color or {.25,.8,1}
@@ -92,7 +92,7 @@ local function refreshBase(owner)
  end
  local nextFloor=d.Floors+1
  if nextFloor<=Config.MaxFloors then
-  local unlock=part(model,"FloorUnlock",Vector3.new(12,2,12),CFrame.new(model:GetAttribute("OriginX"),4+d.Floors*17,0),Color3.fromRGB(255,195,55),Enum.Material.Neon)
+  local unlock=part(model,"FloorUnlock",Vector3.new(12,2,12),CFrame.new(model:GetAttribute("OriginX"),4+d.Floors*17,model:GetAttribute("OriginZ")),Color3.fromRGB(255,195,55),Enum.Material.Neon)
   unlock:SetAttribute("Generated",true); tag(unlock,"Unlock floor "..nextFloor)
   prompt(unlock,"Unlock ($"..Config.FloorCosts[nextFloor]..")","Floor "..nextFloor).Triggered:Connect(function(p)
    if p~=owner or d.Floors~=nextFloor-1 then return end
@@ -102,10 +102,10 @@ local function refreshBase(owner)
  end
 end
 local function makeBase(p,index)
- local x=index*100; local model=Instance.new("Model"); model.Name=p.Name.."_Base"; model:SetAttribute("OriginX",x); model.Parent=bases
- part(model,"Foundation",Vector3.new(66,2,66),CFrame.new(x,0,0),Color3.fromRGB(35,42,58),Enum.Material.Concrete)
- local sign=part(model,"OwnerSign",Vector3.new(16,7,1),CFrame.new(x,8,-31),Color3.fromRGB(30,35,50),Enum.Material.SmoothPlastic); tag(sign,p.DisplayName.."'s Base")
- local spawn=part(model,"BaseSpawn",Vector3.new(8,1,8),CFrame.new(x,2,25),Color3.fromRGB(70,200,130),Enum.Material.Neon); spawn.Transparency=.35
+ local x=-250+index*85; local z=260; local model=Instance.new("Model"); model.Name=p.Name.."_Base"; model:SetAttribute("OriginX",x); model:SetAttribute("OriginZ",z); model.Parent=bases
+ part(model,"Foundation",Vector3.new(66,2,66),CFrame.new(x,0,z),Color3.fromRGB(35,42,58),Enum.Material.Concrete)
+ local sign=part(model,"OwnerSign",Vector3.new(16,7,1),CFrame.new(x,8,z-31),Color3.fromRGB(30,35,50),Enum.Material.SmoothPlastic); tag(sign,p.DisplayName.."'s Base")
+ local spawn=part(model,"BaseSpawn",Vector3.new(8,1,8),CFrame.new(x,2,z+25),Color3.fromRGB(70,200,130),Enum.Material.Neon); spawn.Transparency=.35
  baseByPlayer[p]=model; p:SetAttribute("BaseX",x); refreshBase(p)
 end
 local function buildWorld()
@@ -147,7 +147,7 @@ local function spawnMeteor(b,pos)
   local d=dataByPlayer[p]; local char=p.Character; local hrp=char and char:FindFirstChild("HumanoidRootPart")
   if not d or d.Carrying or not hrp or (hrp.Position-orb.Position).Magnitude>14 then return end
   d.Carrying={Name=b.Rarity.." Meteor",Rarity=b.Rarity,BaseIncome=b.Income,SellValue=b.Sell,Multiplier=1,Level=0,Color={.25,.8,1}}
-  orb:Destroy(); tell(p,"Meteor collected! Escape the monster and return to the yellow line."); State:FireClient(p,{Carrying=true}); spawnMonster(b,pos,p)
+  orb:Destroy(); tell(p,"Meteor collected! Escape the monster and return to the yellow line."); State:FireClient(p,{Carrying=true}); spawnMonster(b,pos,p); task.delay(35,function() if rocks.Parent then spawnMeteor(b,pos) end end)
  end)
 end
 local function setupPlayer(p)
@@ -158,7 +158,7 @@ local function setupPlayer(p)
  makeBase(p,#Players:GetPlayers())
  p.CharacterAdded:Connect(function(char)
   local hum=char:WaitForChild("Humanoid"); hum.WalkSpeed=Config.StartingWalkSpeed+dataByPlayer[p].SpeedLevel*Config.WalkSpeedPerUpgrade
-  local hrp=char:WaitForChild("HumanoidRootPart"); local b=baseByPlayer[p]; if b then hrp.CFrame=CFrame.new(b:GetAttribute("OriginX"),5,25) end
+  local hrp=char:WaitForChild("HumanoidRootPart"); local b=baseByPlayer[p]; if b then hrp.CFrame=CFrame.new(b:GetAttribute("OriginX"),5,b:GetAttribute("OriginZ")+25) end
   if dataByPlayer[p].Carrying then dataByPlayer[p].Carrying=nil; tell(p,"Your carried meteor was lost when you respawned.") end
  end)
  sync(p); refreshBase(p)
