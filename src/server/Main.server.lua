@@ -74,19 +74,15 @@ local function refreshBase(owner)
      local payout=math.floor(m.SellValue*m.Multiplier); table.remove(d.Meteors,idx); d.Cash+=payout
      sync(owner); refreshBase(owner); tell(owner,"Sold for $"..payout)
     end)
-    for _,visitor in ipairs(Players:GetPlayers()) do
-     if visitor~=owner then
-      local steal=prompt(orb,"Steal (39 Robux)",""..owner.DisplayName.."'s "..m.Name,1)
-      steal.Triggered:Connect(function(p)
-       if p~=visitor then return end
-       local vd=dataByPlayer[p]; local f=vd and freeSlot(vd)
-       if not f then tell(p,"Unlock a floor or free a slot first."); return end
-       if Config.StealMeteorProductId==0 then tell(p,"Stealing is disabled until the Developer Product ID is configured."); return end
-       pendingSteals[p.UserId]={TargetUserId=owner.UserId,MeteorId=m.Id}
-       MarketplaceService:PromptProductPurchase(p,Config.StealMeteorProductId)
-      end)
-     end
-    end
+    local steal=prompt(orb,"Steal (39 Robux)",""..owner.DisplayName.."'s "..m.Name,1)
+    steal.Triggered:Connect(function(p)
+     if p==owner then return end
+     local vd=dataByPlayer[p]; local f=vd and freeSlot(vd)
+     if not f then tell(p,"Unlock a floor or free a slot first."); return end
+     if Config.StealMeteorProductId==0 then tell(p,"Stealing is disabled until the Developer Product ID is configured."); return end
+     pendingSteals[p.UserId]={TargetUserId=owner.UserId,MeteorId=m.Id}
+     MarketplaceService:PromptProductPurchase(p,Config.StealMeteorProductId)
+    end)
    else tag(pad,"Empty slot") end
   end
  end
@@ -168,7 +164,7 @@ local function setupPlayer(p)
  sync(p); refreshBase(p)
 end
 local function givePickaxe(p)
- local tool=Instance.new("Tool"); tool.Name="Meteor Pickaxe"; tool.RequiresHandle=true; tool.CanBeDropped=false
+ local backpack=p:WaitForChild("Backpack")\n for _,container in ipairs({backpack,p.Character}) do if container then local old=container:FindFirstChild("Meteor Pickaxe"); if old then old:Destroy() end end end\n local tool=Instance.new("Tool"); tool.Name="Meteor Pickaxe"; tool.RequiresHandle=true; tool.CanBeDropped=false
  local handle=Instance.new("Part"); handle.Name="Handle"; handle.Size=Vector3.new(1,4,1); handle.Color=Color3.fromRGB(95,105,125); handle.Material=Enum.Material.Metal; handle.Parent=tool
  tool.Activated:Connect(function()
   local char=p.Character; local hrp=char and char:FindFirstChild("HumanoidRootPart"); if not hrp then return end
@@ -181,7 +177,7 @@ local function givePickaxe(p)
   end
   if nearest then local index=nearest:GetAttribute("BiomeIndex"); local biome=index and BIOMES[index]; if biome then collectMeteor(p,nearest,biome,nearest.Position) end end
  end)
- tool.Parent=p:WaitForChild("Backpack")
+ tool.Parent=backpack
 end
 local function save(p)
  local d=dataByPlayer[p]; if not d then return end
