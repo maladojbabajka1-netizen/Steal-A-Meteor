@@ -104,7 +104,10 @@ local function makeBase(p,index)
  part(model,"Foundation",Vector3.new(66,2,66),CFrame.new(x,0,z),Color3.fromRGB(35,42,58),Enum.Material.Concrete)
  local sign=part(model,"OwnerSign",Vector3.new(16,7,1),CFrame.new(x,8,z-31),Color3.fromRGB(30,35,50),Enum.Material.SmoothPlastic); tag(sign,p.DisplayName.."'s Base")
  local spawn=part(model,"BaseSpawn",Vector3.new(8,1,8),CFrame.new(x,2,z+25),Color3.fromRGB(70,200,130),Enum.Material.Neon); spawn.Transparency=.35
- baseByPlayer[p]=model; p:SetAttribute("BaseX",x); refreshBase(p)
+ baseByPlayer[p]=model; p:SetAttribute("BaseX",x)
+ part(world,"BaseWalkway_"..p.UserId,Vector3.new(12,1,270),CFrame.new(x,-.5,165),Color3.fromRGB(70,80,95),Enum.Material.Concrete)
+ if math.abs(x)>6 then part(world,"BaseConnector_"..p.UserId,Vector3.new(math.abs(x),1,12),CFrame.new(x/2,-.5,30),Color3.fromRGB(70,80,95),Enum.Material.Concrete) end
+ refreshBase(p)
 end
 local function buildWorld()
  if world:GetAttribute("Built") then return end; world:SetAttribute("Built",true)
