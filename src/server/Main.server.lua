@@ -141,14 +141,18 @@ local function spawnMonster(b,position,target)
   if model.Parent then model:Destroy() end
  end)
 end
+local function collectMeteor(p,orb,b,pos)
+ local d=dataByPlayer[p]; local char=p.Character; local hrp=char and char:FindFirstChild("HumanoidRootPart")
+ if not d or d.Carrying or not orb.Parent or orb:GetAttribute("Mined") or not hrp or (hrp.Position-orb.Position).Magnitude>14 then return end
+ orb:SetAttribute("Mined",true)
+ d.Carrying={Name=b.Rarity.." Meteor",Rarity=b.Rarity,BaseIncome=b.Income,SellValue=b.Sell,Multiplier=1,Level=0,Color={.25,.8,1}}
+ orb:Destroy(); tell(p,"Meteor collected! Escape the monster and return to the yellow line."); State:FireClient(p,{Carrying=true}); spawnMonster(b,pos,p)
+ task.delay(35,function() if rocks.Parent then spawnMeteor(b,pos) end end)
+end
 local function spawnMeteor(b,pos)
- local orb=part(rocks,b.Rarity.."Meteor",Vector3.new(5,5,5),CFrame.new(pos),Color3.fromRGB(90,220,255),Enum.Material.Neon); orb.Shape=Enum.PartType.Ball; tag(orb,b.Rarity.." Meteor")
- prompt(orb,"Mine",b.Rarity.." Meteor",1.5).Triggered:Connect(function(p)
-  local d=dataByPlayer[p]; local char=p.Character; local hrp=char and char:FindFirstChild("HumanoidRootPart")
-  if not d or d.Carrying or not hrp or (hrp.Position-orb.Position).Magnitude>14 then return end
-  d.Carrying={Name=b.Rarity.." Meteor",Rarity=b.Rarity,BaseIncome=b.Income,SellValue=b.Sell,Multiplier=1,Level=0,Color={.25,.8,1}}
-  orb:Destroy(); tell(p,"Meteor collected! Escape the monster and return to the yellow line."); State:FireClient(p,{Carrying=true}); spawnMonster(b,pos,p); task.delay(35,function() if rocks.Parent then spawnMeteor(b,pos) end end)
- end)
+ local orb=part(rocks,b.Rarity.."Meteor",Vector3.new(5,5,5),CFrame.new(pos),Color3.fromRGB(90,220,255),Enum.Material.Neon)
+ orb.Shape=Enum.PartType.Ball; orb:SetAttribute("BiomeIndex",table.find(BIOMES,b)); tag(orb,b.Rarity.." Meteor")
+ prompt(orb,"Mine",b.Rarity.." Meteor",1.5).Triggered:Connect(function(p) collectMeteor(p,orb,b,pos) end)
 end
 local function setupPlayer(p)
  local saved; local ok,result=pcall(function() return Store:GetAsync("u_"..p.UserId) end); if ok and type(result)=="table" then saved=result end
@@ -162,6 +166,22 @@ local function setupPlayer(p)
   if dataByPlayer[p].Carrying then dataByPlayer[p].Carrying=nil; tell(p,"Your carried meteor was lost when you respawned.") end
  end)
  sync(p); refreshBase(p)
+end
+local function givePickaxe(p)
+ local tool=Instance.new("Tool"); tool.Name="Meteor Pickaxe"; tool.RequiresHandle=true; tool.CanBeDropped=false
+ local handle=Instance.new("Part"); handle.Name="Handle"; handle.Size=Vector3.new(1,4,1); handle.Color=Color3.fromRGB(95,105,125); handle.Material=Enum.Material.Metal; handle.Parent=tool
+ tool.Activated:Connect(function()
+  local char=p.Character; local hrp=char and char:FindFirstChild("HumanoidRootPart"); if not hrp then return end
+  local nearest,dist
+  for _,orb in ipairs(rocks:GetChildren()) do
+   if orb:IsA("BasePart") and not orb:GetAttribute("Mined") then
+    local distance=(hrp.Position-orb.Position).Magnitude
+    if distance<=12 and (not dist or distance<dist) then nearest=orb; dist=distance end
+   end
+  end
+  if nearest then local index=nearest:GetAttribute("BiomeIndex"); local biome=index and BIOMES[index]; if biome then collectMeteor(p,nearest,biome,nearest.Position) end end
+ end)
+ tool.Parent=p:WaitForChild("Backpack")
 end
 local function save(p)
  local d=dataByPlayer[p]; if not d then return end
