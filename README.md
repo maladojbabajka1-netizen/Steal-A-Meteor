@@ -1,29 +1,27 @@
 # CATCH A METEOR
 
-A Roblox simulator game built with Luau and Rojo.
+Roblox simulator prototype using Luau and Rojo.
 
-## Core loop
-1. Buy speed upgrades with earned cash.
-2. Travel through connected biome zones and mine meteors.
-3. Carry a meteor back while the zone monster chases you.
-4. Place meteors in your base to earn cash every second.
-5. Upgrade individual meteors, sell them, and unlock more base floors.
-6. Players may purchase a one-meteor steal for 39 Robux.
+## Included systems
+- Four connected biome zones: Green Valley, Scorched Desert, Frozen Peaks, Cosmic Wasteland.
+- Mine meteors with ProximityPrompts (works with Roblox mobile touch prompt controls).
+- Carry one meteor; a zone monster chases the carrier.
+- Return across the yellow safe-zone line to deliver it to your base.
+- Delivered meteors generate money every second.
+- Eight meteor slots per floor, four floors maximum (32 slots).
+- Floor unlock prices: free, $100M, $100B, $100T.
+- Individual meteor upgrades: 1.0x, 1.1x, 1.2x, etc.
+- Sell meteors from your base.
+- Buy speed upgrades.
+- Periodic DataStore saving.
+- Developer Product receipt handler scaffold for paid meteor stealing.
 
-## Progression rules
-- 8 meteor slots per floor.
-- 4 floors maximum (32 slots total).
-- Floor 1 is free.
-- Floor 2: $100M.
-- Floor 3: $100B.
-- Floor 4: $100T.
-- Each meteor starts at 1.0x; each upgrade adds 0.1x.
+## Required Roblox setup
+1. Open this repository with Rojo and sync it into Roblox Studio on a computer.
+2. Publish the experience and enable API Services for DataStore testing.
+3. Create a Developer Product priced at 39 Robux in Creator Dashboard.
+4. Put its numeric product ID into src/shared/Config.lua.
+5. Test the purchase and all gameplay in a private test server before release.
 
-## Development
-This repository uses a Rojo-style layout. Open the project in Roblox Studio on a computer with Rojo installed to sync the source into a place. Roblox Studio is required to build, test, and publish the experience; this repository alone does not publish a game.
-
-## Important configuration
-- Set the Developer Product price to 39 Robux in Creator Dashboard.
-- Add the product's numeric ID to `src/shared/Config.lua` before enabling paid stealing.
-- The server must validate every purchase and transfer; never trust the client for currency or ownership.
-- DataStore saving, mining, monster AI, zone progression, and full base placement are planned follow-up systems.
+## Important limitations
+The 39 Robux steal flow is disabled until a real Developer Product ID is configured. The current receipt target is kept in server memory, so production release needs durable pending-purchase/receipt records and careful retry handling. The prototype needs Studio playtesting and balancing. Roblox Studio is not officially available on Android; the repository can be edited on a phone, but full building/testing/publishing requires a computer.
