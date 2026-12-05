@@ -115,24 +115,25 @@ local function buildWorld()
 end
 local function spawnMonster(b,position,target)
  local model=Instance.new("Model"); model.Name=b.Monster; model.Parent=monsters
- local root=part(model,"HumanoidRootPart",Vector3.new(4,6,4),CFrame.new(position+Vector3.new(0,3,0)),Color3.fromRGB(65,25,35),Enum.Material.Slate); root.Anchored=false
- local head=part(model,"Head",Vector3.new(4,3,4),root.CFrame*CFrame.new(0,4,0),Color3.fromRGB(150,45,55),Enum.Material.Neon); head.Anchored=false
+ local root=part(model,"HumanoidRootPart",Vector3.new(4,6,4),CFrame.new(position+Vector3.new(0,3,0)),Color3.fromRGB(65,25,35),Enum.Material.Slate)
+ local head=part(model,"Head",Vector3.new(4,3,4),root.CFrame*CFrame.new(0,4,0),Color3.fromRGB(150,45,55),Enum.Material.Neon)
  local weld=Instance.new("WeldConstraint"); weld.Part0=root; weld.Part1=head; weld.Parent=root
- local hum=Instance.new("Humanoid"); hum.WalkSpeed=18; hum.Parent=model; model.PrimaryPart=root
+ model.PrimaryPart=root
  task.spawn(function()
-  local last=0
+  local last=os.clock()
   while model.Parent and target.Parent==Players do
    local d=dataByPlayer[target]; local char=target.Character; local hrp=char and char:FindFirstChild("HumanoidRootPart")
    if not d or not d.Carrying or not hrp then break end
-   if (hrp.Position-root.Position).Magnitude<7 then
+   local offset=hrp.Position-root.Position; local flat=Vector3.new(offset.X,0,offset.Z)
+   if flat.Magnitude<7 then
     d.Carrying=nil; tell(target,"The monster caught you! Your carried meteor was lost."); State:FireClient(target,{Carrying=false}); break
    end
-   if os.clock()-last>1 then
-    last=os.clock(); local path=PathfindingService:CreatePath()
-    local ok=pcall(function() path:ComputeAsync(root.Position,hrp.Position) end)
-    if ok and path.Status==Enum.PathStatus.Success then local pts=path:GetWaypoints(); if pts[2] then hum:MoveTo(pts[2].Position) end else hum:MoveTo(hrp.Position) end
+   local now=os.clock(); local step=math.min(flat.Magnitude,16*(now-last)); last=now
+   if flat.Magnitude>0 then
+    local nextPos=root.Position+flat.Unit*step
+    model:PivotTo(CFrame.lookAt(nextPos,Vector3.new(hrp.Position.X,nextPos.Y,hrp.Position.Z)))
    end
-   task.wait(.25)
+   task.wait(.08)
   end
   if model.Parent then model:Destroy() end
  end)
